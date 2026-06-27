@@ -363,15 +363,21 @@ class Kt2TsSymbolProcessor(
                 debugReport?.appendLine("<h1>Manifest</h1>")
                 debugReport?.appendLine("skipped: absolute imports not configured")
             } else {
+                // The module's own manual mappings (java.time.*, UUID, … → hand-written TS helpers)
+                // exported in absolute form so consumers inherit them via the manifest instead of
+                // restating them. absolutePath leaves already-absolute (@lib) values untouched.
+                val fromOwnMappings =
+                    configuration.ownMappings.mapValues { (_, v) -> absolutePath(v, configuration) }
+                // Generated @GenerateTypescript classes win over any own-mapping with the same key.
+                val fromGeneratedClasses =
+                    parsingResult.mapNotNull { p ->
+                        val qn = p.type.declaration.qualifiedName?.asString() ?: return@mapNotNull null
+                        val f = p.type.declaration.containingFile ?: return@mapNotNull null
+                        qn to absolutePath(kotlinToTsFile(f, configuration), configuration)
+                    }
                 val manifestClasses =
-                    parsingResult
-                        .mapNotNull { p ->
-                            val qn =
-                                p.type.declaration.qualifiedName?.asString()
-                                    ?: return@mapNotNull null
-                            val f = p.type.declaration.containingFile ?: return@mapNotNull null
-                            qn to absolutePath(kotlinToTsFile(f, configuration), configuration)
-                        }
+                    (fromOwnMappings + fromGeneratedClasses)
+                        .toList()
                         .sortedBy { it.first }
                         .toMap(LinkedHashMap())
                 val manifest =

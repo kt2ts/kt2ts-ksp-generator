@@ -14,6 +14,7 @@ internal class ImportWriterTest {
             generatedDirectory = "generated",
             dropPackage = "com.kttswebapptemplate",
             mappings = emptyMap(),
+            ownMappings = emptyMap(),
             nominalStringMappings = emptySet(),
             nominalStringImport = null,
             interfaceAsTypes = emptySet(),

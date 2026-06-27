@@ -13,6 +13,10 @@ data class Kt2TsConfiguration(
     val generatedDirectory: String,
     val dropPackage: String,
     val mappings: Map<String, String>,
+    // [doc] the subset of `mappings` that this module declares itself (inline + external mappings
+    // file), excluding entries pulled in from consumed manifests. These are exported into this
+    // module's own manifest (in absolute form) so consumers inherit them without restating them.
+    val ownMappings: Map<String, String>,
     val nominalStringMappings: Set<String>,
     val nominalStringImport: String?,
     val interfaceAsTypes: Set<String>,
@@ -46,9 +50,33 @@ data class Kt2TsConfiguration(
         // file. The file may `extends` other JSON files for shared defaults. KSP args, if set,
         // still win over config values (so a single setting can be overridden locally).
         fun init(options: Map<String, String>): Kt2TsConfiguration {
-            val config: LoadedConfig =
+            val loaded: LoadedConfig =
                 options["kt2ts:config"]?.let { loadConfigFile(Paths.get(it)) }
                     ?: LoadedConfig(baseDir = null, values = emptyMap())
+
+            // [doc] a single config file can carry several named `targets`; the active one is
+            // selected via the `kt2ts:target` KSP arg and merged over the file's top-level (common)
+            // values, the same way `extends` does (deep-merge `mappings`, child wins scalars). This
+            // lets a whole monorepo share one kt2ts.json instead of one file per module. Paths in
+            // the selected target are resolved relative to the config file, like top-level paths.
+            val config: LoadedConfig =
+                options["kt2ts:target"]?.let { target ->
+                    val targets =
+                        loaded.values["targets"] as? Map<*, *>
+                            ?: throw IllegalArgumentException(
+                                "kt2ts:target=$target is set but the config has no `targets` object"
+                            )
+                    @Suppress("UNCHECKED_CAST")
+                    val selected =
+                        (targets[target] as? Map<String, Any?>)
+                            ?: throw IllegalArgumentException(
+                                "kt2ts:target `$target` not found in config `targets` " +
+                                    "(available: ${targets.keys.joinToString(", ")})"
+                            )
+                    val resolved = loaded.baseDir?.let { resolvePaths(selected, it) } ?: selected
+                    val common = loaded.values.filterKeys { it != "targets" }
+                    loaded.copy(values = mergeConfigValues(common, resolved))
+                } ?: loaded
 
             fun str(key: String, default: String? = null): String? =
                 options["kt2ts:$key"] ?: config.values[key]?.toString() ?: default
@@ -94,27 +122,33 @@ data class Kt2TsConfiguration(
                         "kt2ts:clientDirectory (or `clientDirectory` in the config file) is required"
                     )
 
+            val mappingsFromFile =
+                options["kt2ts:mappings"]?.let { readMappingsFile(Paths.get(it)) }
+                    ?: (config.values["mappings"] as? String)?.let { rel ->
+                        val abs = config.baseDir?.resolve(rel)?.normalize() ?: Paths.get(rel)
+                        readMappingsFile(abs)
+                    }
+                    ?: emptyMap()
+            val inlineMappings =
+                (config.values["mappings"] as? Map<*, *>)?.entries?.associate {
+                    it.key.toString() to it.value.toString()
+                } ?: emptyMap()
+            // Mappings the module declares itself (inline < external file). Exported into its own
+            // manifest so consumers inherit them.
+            val ownMappings = inlineMappings + mappingsFromFile
+            // Order of precedence (last wins): consumed manifests < own mappings.
+            val fromManifests =
+                pathList("manifests", ",").fold(emptyMap<String, String>()) { acc, p ->
+                    acc + readManifestFile(Paths.get(p))
+                }
+
             return Kt2TsConfiguration(
                 clientDirectory = clientDirectory,
                 srcDirectory = clientDirectory.resolve(str("srcDirectory") ?: "src"),
                 generatedDirectory = str("generatedDirectory", "generated")!!,
                 dropPackage = str("dropPackage", "")!!,
-                mappings =
-                    buildMappings(
-                        manifestPaths = pathList("manifests", ","),
-                        mappingsFromFile =
-                            options["kt2ts:mappings"]?.let { readMappingsFile(Paths.get(it)) }
-                                ?: (config.values["mappings"] as? String)?.let { rel ->
-                                    val abs =
-                                        config.baseDir?.resolve(rel)?.normalize() ?: Paths.get(rel)
-                                    readMappingsFile(abs)
-                                }
-                                ?: emptyMap(),
-                        inlineMappings =
-                            (config.values["mappings"] as? Map<*, *>)?.entries?.associate {
-                                it.key.toString() to it.value.toString()
-                            } ?: emptyMap(),
-                    ),
+                mappings = fromManifests + ownMappings,
+                ownMappings = ownMappings,
                 nominalStringMappings = stringList("nominalStringMappings", "|").toSet(),
                 nominalStringImport = str("nominalStringImport"),
                 interfaceAsTypes = emptySet(),
@@ -130,19 +164,6 @@ data class Kt2TsConfiguration(
                 manifestOutput = strPath("manifestOutput")?.let { File(it) },
                 debugFile = strPath("debugFile")?.let { File(it) },
             )
-        }
-
-        private fun buildMappings(
-            manifestPaths: List<String>,
-            mappingsFromFile: Map<String, String>,
-            inlineMappings: Map<String, String>,
-        ): Map<String, String> {
-            // Order of precedence (last wins): manifests < inline config < user mappings file.
-            val fromManifests =
-                manifestPaths.fold(emptyMap<String, String>()) { acc, p ->
-                    acc + readManifestFile(Paths.get(p))
-                }
-            return fromManifests + inlineMappings + mappingsFromFile
         }
 
         // ------------------------------------------------------------------------------------ //

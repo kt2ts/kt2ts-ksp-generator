@@ -315,4 +315,136 @@ internal class Kt2TsConfigurationTest {
             Kt2TsConfiguration.readMappingsFile(p)
         }
     }
+
+    // -------------------- ownMappings (manifest export) --------------------
+
+    @Test
+    fun `ownMappings holds declared mappings, excludes consumed manifests`(@TempDir tmp: Path) {
+        write(
+            tmp,
+            "shared-manifest.json",
+            """{"classes": {"lite.common.domain.Pdl": "@lite-eco/shared/generated/domain/enedis.generated"}}""",
+        )
+        write(
+            tmp,
+            "kt2ts.json",
+            """
+            {
+              "clientDirectory": ".",
+              "absoluteImport": true,
+              "absoluteImportPrefix": "@lite-eco/web",
+              "manifests": ["shared-manifest.json"],
+              "mappings": { "java.util.UUID": "domain/uuid.ts" }
+            }
+            """,
+        )
+        val cfg =
+            Kt2TsConfiguration.init(mapOf("kt2ts:config" to tmp.resolve("kt2ts.json").toString()))
+        // ownMappings = only what this module declares itself
+        assertEquals(mapOf("java.util.UUID" to "domain/uuid.ts"), cfg.ownMappings)
+        // mappings = consumed manifest entries + own
+        assertEquals(
+            mapOf(
+                "lite.common.domain.Pdl" to "@lite-eco/shared/generated/domain/enedis.generated",
+                "java.util.UUID" to "domain/uuid.ts",
+            ),
+            cfg.mappings,
+        )
+    }
+
+    // -------------------- kt2ts:target (single-file multi-target) --------------------
+
+    @Test
+    fun `target merges over common, deep-merges mappings, resolves paths`(@TempDir tmp: Path) {
+        Files.createDirectories(tmp.resolve("packages/shared"))
+        Files.createDirectories(tmp.resolve("apps/pro"))
+        write(
+            tmp,
+            "kt2ts.json",
+            """
+            {
+              "absoluteImport": true,
+              "mapClass": "Record",
+              "mappings": { "common.Shared": "shared.ts" },
+              "targets": {
+                "shared": {
+                  "clientDirectory": "packages/shared",
+                  "dropPackage": "lite.common",
+                  "absoluteImportPrefix": "@lite-eco/shared",
+                  "manifestOutput": "build/kt2ts/shared.json",
+                  "mappings": { "java.util.UUID": "domain/uuid.ts" }
+                },
+                "pro": {
+                  "clientDirectory": "apps/pro",
+                  "dropPackage": "lite.pro",
+                  "absoluteImportPrefix": "@lite-eco/pro"
+                }
+              }
+            }
+            """,
+        )
+        val realTmp = tmp.toRealPath()
+
+        val shared =
+            Kt2TsConfiguration.init(
+                mapOf(
+                    "kt2ts:config" to tmp.resolve("kt2ts.json").toString(),
+                    "kt2ts:target" to "shared",
+                )
+            )
+        assertEquals(realTmp.resolve("packages/shared"), shared.clientDirectory)
+        assertEquals("lite.common", shared.dropPackage)
+        assertEquals("@lite-eco/shared", shared.absoluteImportPrefix)
+        assertEquals("Record", shared.mapClass) // inherited from common
+        assertEquals(
+            realTmp.resolve("build/kt2ts/shared.json").normalize().toString(),
+            shared.manifestOutput?.absolutePath,
+        )
+        // common mapping + target mapping deep-merge
+        assertEquals(
+            mapOf("common.Shared" to "shared.ts", "java.util.UUID" to "domain/uuid.ts"),
+            shared.mappings,
+        )
+
+        val pro =
+            Kt2TsConfiguration.init(
+                mapOf(
+                    "kt2ts:config" to tmp.resolve("kt2ts.json").toString(),
+                    "kt2ts:target" to "pro",
+                )
+            )
+        assertEquals(realTmp.resolve("apps/pro"), pro.clientDirectory)
+        assertEquals("lite.pro", pro.dropPackage)
+        assertEquals(mapOf("common.Shared" to "shared.ts"), pro.mappings)
+    }
+
+    @Test
+    fun `unknown target raises`(@TempDir tmp: Path) {
+        write(
+            tmp,
+            "kt2ts.json",
+            """{"targets": {"shared": {"clientDirectory": "."}}}""",
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            Kt2TsConfiguration.init(
+                mapOf(
+                    "kt2ts:config" to tmp.resolve("kt2ts.json").toString(),
+                    "kt2ts:target" to "nope",
+                )
+            )
+        }
+    }
+
+    @Test
+    fun `target set but no targets object raises`(@TempDir tmp: Path) {
+        write(tmp, "kt2ts.json", """{"clientDirectory": "."}""")
+        assertThrows(IllegalArgumentException::class.java) {
+            Kt2TsConfiguration.init(
+                mapOf(
+                    "kt2ts:config" to tmp.resolve("kt2ts.json").toString(),
+                    "kt2ts:target" to "shared",
+                )
+            )
+        }
+    }
 }
