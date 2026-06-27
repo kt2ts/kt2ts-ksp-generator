@@ -5,6 +5,55 @@
       "last_modified": "2025-06-02T09:36:13Z",
       "resolved": "github:NixOS/nixpkgs/e4b09e47ace7d87de083786b404bf232eb6c89d8?lastModified=1748856973&narHash=sha256-RlTsJUvvr8ErjPBsiwrGbbHYW8XbB%2Foek0Gi78XdWKg%3D"
     },
+    "gradle@latest": {
+      "last_modified": "2026-05-21T08:15:18Z",
+      "plugin_version": "0.0.1",
+      "resolved": "github:NixOS/nixpkgs/4a29d733e8a7d5b824c3d8c958a946a9867b3eb2#gradle",
+      "source": "devbox-search",
+      "version": "8.14.4",
+      "systems": {
+        "aarch64-darwin": {
+          "outputs": [
+            {
+              "name": "out",
+              "path": "/nix/store/aw6qljbxnj0awzzcsh61kxmgqifnvnvk-gradle-8.14.4",
+              "default": true
+            }
+          ],
+          "store_path": "/nix/store/aw6qljbxnj0awzzcsh61kxmgqifnvnvk-gradle-8.14.4"
+        },
+        "aarch64-linux": {
+          "outputs": [
+            {
+              "name": "out",
+              "path": "/nix/store/4rbvgkk1pw4v2rsz0jr7i3gp1xq565hs-gradle-8.14.4",
+              "default": true
+            }
+          ],
+          "store_path": "/nix/store/4rbvgkk1pw4v2rsz0jr7i3gp1xq565hs-gradle-8.14.4"
+        },
+        "x86_64-darwin": {
+          "outputs": [
+            {
+              "name": "out",
+              "path": "/nix/store/sfcgdgq7ffzp0vmbijahsbcb6k0c8jmh-gradle-8.14.4",
+              "default": true
+            }
+          ],
+          "store_path": "/nix/store/sfcgdgq7ffzp0vmbijahsbcb6k0c8jmh-gradle-8.14.4"
+        },
+        "x86_64-linux": {
+          "outputs": [
+            {
+              "name": "out",
+              "path": "/nix/store/npzf468wf93gijr7fcksa5mc7bl2zmln-gradle-8.14.4",
+              "default": true
+            }
+          ],
+          "store_path": "/nix/store/npzf468wf93gijr7fcksa5mc7bl2zmln-gradle-8.14.4"
+        }
+      }
+    },
     "jdk@17.0.14+7": {
       "last_modified": "2025-05-16T20:19:48Z",
       "resolved": "github:NixOS/nixpkgs/12a55407652e04dcf2309436eb06fef0d3713ef3#jdk17",
