@@ -168,7 +168,7 @@ internal class Kt2TsConfigurationTest {
             """
             {
               "clientDirectory": ".",
-              "dropPackage": "lite.web",
+              "dropPackagePrefix": "lite.web",
               "absoluteImport": true,
               "absoluteImportPrefix": "@lite-eco/web",
               "nestedClassSeparator": "_",
@@ -183,7 +183,7 @@ internal class Kt2TsConfigurationTest {
         val cfg =
             Kt2TsConfiguration.init(mapOf("kt2ts:config" to tmp.resolve("kt2ts.json").toString()))
         assertEquals(tmp.toRealPath(), cfg.clientDirectory.toRealPath())
-        assertEquals("lite.web", cfg.dropPackage)
+        assertEquals("lite.web", cfg.dropPackagePrefix)
         assertEquals(true, cfg.absoluteImport)
         assertEquals("@lite-eco/web", cfg.absoluteImportPrefix)
         assertEquals("_", cfg.nestedClassSeparator)
@@ -253,7 +253,7 @@ internal class Kt2TsConfigurationTest {
             """
             {
               "extends": "defaults.json",
-              "dropPackage": "lite.web",
+              "dropPackagePrefix": "lite.web",
               "mappings": {
                 "java.time.Instant": "shared/date.ts",
                 "lite.web.domain.Foo": "interfaces.ts"
@@ -263,7 +263,7 @@ internal class Kt2TsConfigurationTest {
         )
         val cfg =
             Kt2TsConfiguration.init(mapOf("kt2ts:config" to tmp.resolve("child.json").toString()))
-        assertEquals("lite.web", cfg.dropPackage)
+        assertEquals("lite.web", cfg.dropPackagePrefix)
         assertEquals(true, cfg.absoluteImport)
         assertEquals("Record", cfg.mapClass)
         assertEquals(
@@ -278,15 +278,15 @@ internal class Kt2TsConfigurationTest {
 
     @Test
     fun `KSP arg overrides config file value`(@TempDir tmp: Path) {
-        write(tmp, "kt2ts.json", """{"clientDirectory": ".", "dropPackage": "lite.web"}""")
+        write(tmp, "kt2ts.json", """{"clientDirectory": ".", "dropPackagePrefix": "lite.web"}""")
         val cfg =
             Kt2TsConfiguration.init(
                 mapOf(
                     "kt2ts:config" to tmp.resolve("kt2ts.json").toString(),
-                    "kt2ts:dropPackage" to "lite.override",
+                    "kt2ts:dropPackagePrefix" to "lite.override",
                 )
             )
-        assertEquals("lite.override", cfg.dropPackage)
+        assertEquals("lite.override", cfg.dropPackagePrefix)
     }
 
     @Test
@@ -316,14 +316,20 @@ internal class Kt2TsConfigurationTest {
         }
     }
 
-    // -------------------- ownMappings (manifest export) --------------------
+    // -------------------- manifestsDir (auto-discovery) --------------------
 
     @Test
-    fun `ownMappings holds declared mappings, excludes consumed manifests`(@TempDir tmp: Path) {
+    fun `manifestsDir derives manifestOutput and auto-discovers siblings`(@TempDir tmp: Path) {
+        Files.createDirectories(tmp.resolve("build/kt2ts"))
         write(
             tmp,
-            "shared-manifest.json",
+            "build/kt2ts/shared.json",
             """{"classes": {"lite.common.domain.Pdl": "@lite-eco/shared/generated/domain/enedis.generated"}}""",
+        )
+        write(
+            tmp,
+            "build/kt2ts/web.json",
+            """{"classes": {"lite.web.domain.Foo": "@lite-eco/web/generated/domain/foo.generated"}}""",
         )
         write(
             tmp,
@@ -332,24 +338,53 @@ internal class Kt2TsConfigurationTest {
             {
               "clientDirectory": ".",
               "absoluteImport": true,
-              "absoluteImportPrefix": "@lite-eco/web",
-              "manifests": ["shared-manifest.json"],
-              "mappings": { "java.util.UUID": "domain/uuid.ts" }
+              "absoluteImportPrefix": "@lite-eco/pro",
+              "manifestsDir": "build/kt2ts"
             }
             """,
         )
         val cfg =
-            Kt2TsConfiguration.init(mapOf("kt2ts:config" to tmp.resolve("kt2ts.json").toString()))
-        // ownMappings = only what this module declares itself
-        assertEquals(mapOf("java.util.UUID" to "domain/uuid.ts"), cfg.ownMappings)
-        // mappings = consumed manifest entries + own
+            Kt2TsConfiguration.init(
+                mapOf(
+                    "kt2ts:config" to tmp.resolve("kt2ts.json").toString(),
+                    "kt2ts:target" to "pro",
+                )
+            )
+        val realTmp = tmp.toRealPath()
+        assertEquals(
+            realTmp.resolve("build/kt2ts/pro.json").normalize().toString(),
+            cfg.manifestOutput?.absolutePath,
+        )
         assertEquals(
             mapOf(
                 "lite.common.domain.Pdl" to "@lite-eco/shared/generated/domain/enedis.generated",
-                "java.util.UUID" to "domain/uuid.ts",
+                "lite.web.domain.Foo" to "@lite-eco/web/generated/domain/foo.generated",
             ),
             cfg.mappings,
         )
+    }
+
+    @Test
+    fun `manifestsDir skips the module's own manifest`(@TempDir tmp: Path) {
+        Files.createDirectories(tmp.resolve("build/kt2ts"))
+        write(
+            tmp,
+            "build/kt2ts/shared.json",
+            """{"classes": {"lite.common.domain.Own": "@lite-eco/shared/generated/own"}}""",
+        )
+        write(
+            tmp,
+            "kt2ts.json",
+            """{"clientDirectory": ".", "absoluteImport": true, "absoluteImportPrefix": "@lite-eco/shared", "manifestsDir": "build/kt2ts"}""",
+        )
+        val cfg =
+            Kt2TsConfiguration.init(
+                mapOf(
+                    "kt2ts:config" to tmp.resolve("kt2ts.json").toString(),
+                    "kt2ts:target" to "shared",
+                )
+            )
+        assertEquals(emptyMap<String, String>(), cfg.mappings)
     }
 
     // -------------------- nominalNumberMappings --------------------
@@ -404,14 +439,14 @@ internal class Kt2TsConfigurationTest {
               "targets": {
                 "shared": {
                   "clientDirectory": "packages/shared",
-                  "dropPackage": "lite.common",
+                  "dropPackagePrefix": "lite.common",
                   "absoluteImportPrefix": "@lite-eco/shared",
                   "manifestOutput": "build/kt2ts/shared.json",
                   "mappings": { "java.util.UUID": "domain/uuid.ts" }
                 },
                 "pro": {
                   "clientDirectory": "apps/pro",
-                  "dropPackage": "lite.pro",
+                  "dropPackagePrefix": "lite.pro",
                   "absoluteImportPrefix": "@lite-eco/pro"
                 }
               }
@@ -428,7 +463,7 @@ internal class Kt2TsConfigurationTest {
                 )
             )
         assertEquals(realTmp.resolve("packages/shared"), shared.clientDirectory)
-        assertEquals("lite.common", shared.dropPackage)
+        assertEquals("lite.common", shared.dropPackagePrefix)
         assertEquals("@lite-eco/shared", shared.absoluteImportPrefix)
         assertEquals("Record", shared.mapClass) // inherited from common
         assertEquals(
@@ -449,17 +484,13 @@ internal class Kt2TsConfigurationTest {
                 )
             )
         assertEquals(realTmp.resolve("apps/pro"), pro.clientDirectory)
-        assertEquals("lite.pro", pro.dropPackage)
+        assertEquals("lite.pro", pro.dropPackagePrefix)
         assertEquals(mapOf("common.Shared" to "shared.ts"), pro.mappings)
     }
 
     @Test
     fun `unknown target raises`(@TempDir tmp: Path) {
-        write(
-            tmp,
-            "kt2ts.json",
-            """{"targets": {"shared": {"clientDirectory": "."}}}""",
-        )
+        write(tmp, "kt2ts.json", """{"targets": {"shared": {"clientDirectory": "."}}}""")
         assertThrows(IllegalArgumentException::class.java) {
             Kt2TsConfiguration.init(
                 mapOf(
@@ -471,15 +502,17 @@ internal class Kt2TsConfigurationTest {
     }
 
     @Test
-    fun `target set but no targets object raises`(@TempDir tmp: Path) {
-        write(tmp, "kt2ts.json", """{"clientDirectory": "."}""")
-        assertThrows(IllegalArgumentException::class.java) {
+    fun `target without a targets block is allowed (used only for manifest naming)`(
+        @TempDir tmp: Path
+    ) {
+        write(tmp, "kt2ts.json", """{"clientDirectory": ".", "dropPackagePrefix": "lite.web"}""")
+        val cfg =
             Kt2TsConfiguration.init(
                 mapOf(
                     "kt2ts:config" to tmp.resolve("kt2ts.json").toString(),
-                    "kt2ts:target" to "shared",
+                    "kt2ts:target" to "web",
                 )
             )
-        }
+        assertEquals("lite.web", cfg.dropPackagePrefix)
     }
 }

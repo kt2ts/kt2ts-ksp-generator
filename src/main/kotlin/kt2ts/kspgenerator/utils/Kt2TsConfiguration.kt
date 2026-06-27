@@ -11,12 +11,8 @@ data class Kt2TsConfiguration(
     val clientDirectory: Path,
     val srcDirectory: Path,
     val generatedDirectory: String,
-    val dropPackage: String,
+    val dropPackagePrefix: String,
     val mappings: Map<String, String>,
-    // [doc] the subset of `mappings` that this module declares itself (inline + external mappings
-    // file), excluding entries pulled in from consumed manifests. These are exported into this
-    // module's own manifest (in absolute form) so consumers inherit them without restating them.
-    val ownMappings: Map<String, String>,
     val nominalStringMappings: Set<String>,
     val nominalStringImport: String?,
     // [doc] like nominalStringMappings, but emits `NominalNumber<'TypeName'>` instead — for value
@@ -27,7 +23,9 @@ data class Kt2TsConfiguration(
     val mapClass: String?,
     val mapClassFile: String?,
     val nodeBinary: String?,
-    val prettierDependencyInstall: String?,
+    // [doc] path to the package manager binary (e.g. pnpm), like nodeBinary. Used to install
+    // dependencies (`<packageManagerBinary> install`) when prettierBinary is missing.
+    val packageManagerBinary: String?,
     val prettierBinary: String?,
     val absoluteImport: Boolean,
     val absoluteImportPrefix: String?,
@@ -58,28 +56,31 @@ data class Kt2TsConfiguration(
                 options["kt2ts:config"]?.let { loadConfigFile(Paths.get(it)) }
                     ?: LoadedConfig(baseDir = null, values = emptyMap())
 
-            // [doc] a single config file can carry several named `targets`; the active one is
-            // selected via the `kt2ts:target` KSP arg and merged over the file's top-level (common)
-            // values, the same way `extends` does (deep-merge `mappings`, child wins scalars). This
-            // lets a whole monorepo share one kt2ts.json instead of one file per module. Paths in
-            // the selected target are resolved relative to the config file, like top-level paths.
+            // [doc] `kt2ts:target` has two roles: (1) if the config has a `targets` block, it
+            // selects
+            // the active section, merged over the file's top-level (common) values the same way
+            // `extends` does (deep-merge `mappings`, child wins scalars) — so a whole monorepo
+            // shares
+            // one kt2ts.json instead of one file per module; (2) it names this module's manifest
+            // file
+            // under `manifestsDir`. A target with no `targets` block is valid (role 2 only). Paths
+            // in
+            // the selected section are resolved relative to the config file, like top-level paths.
             val config: LoadedConfig =
                 options["kt2ts:target"]?.let { target ->
-                    val targets =
-                        loaded.values["targets"] as? Map<*, *>
-                            ?: throw IllegalArgumentException(
-                                "kt2ts:target=$target is set but the config has no `targets` object"
-                            )
-                    @Suppress("UNCHECKED_CAST")
-                    val selected =
-                        (targets[target] as? Map<String, Any?>)
-                            ?: throw IllegalArgumentException(
-                                "kt2ts:target `$target` not found in config `targets` " +
-                                    "(available: ${targets.keys.joinToString(", ")})"
-                            )
-                    val resolved = loaded.baseDir?.let { resolvePaths(selected, it) } ?: selected
-                    val common = loaded.values.filterKeys { it != "targets" }
-                    loaded.copy(values = mergeConfigValues(common, resolved))
+                    (loaded.values["targets"] as? Map<*, *>)?.let { targets ->
+                        @Suppress("UNCHECKED_CAST")
+                        val selected =
+                            (targets[target] as? Map<String, Any?>)
+                                ?: throw IllegalArgumentException(
+                                    "kt2ts:target `$target` not found in config `targets` " +
+                                        "(available: ${targets.keys.joinToString(", ")})"
+                                )
+                        val resolved =
+                            loaded.baseDir?.let { resolvePaths(selected, it) } ?: selected
+                        val common = loaded.values.filterKeys { it != "targets" }
+                        loaded.copy(values = mergeConfigValues(common, resolved))
+                    } ?: loaded
                 } ?: loaded
 
             fun str(key: String, default: String? = null): String? =
@@ -137,22 +138,41 @@ data class Kt2TsConfiguration(
                 (config.values["mappings"] as? Map<*, *>)?.entries?.associate {
                     it.key.toString() to it.value.toString()
                 } ?: emptyMap()
-            // Mappings the module declares itself (inline < external file). Exported into its own
-            // manifest so consumers inherit them.
-            val ownMappings = inlineMappings + mappingsFromFile
-            // Order of precedence (last wins): consumed manifests < own mappings.
+
+            // [doc] `manifestsDir` is the shared directory where every generation source drops its
+            // manifest (named `<target>.json`). When set, consumers auto-discover all sibling
+            // manifests in it — no explicit `manifests` list needed — and the producer's output
+            // path is derived as `<manifestsDir>/<target>.json`. `kt2ts:target` names the file.
+            val target = options["kt2ts:target"]
+            val manifestsDir = strPath("manifestsDir")?.let { File(it) }
+
+            // Consumed manifests: explicit `manifests` paths + every *.json in manifestsDir except
+            // this module's own (so a producer does not re-read what it just wrote).
+            val discovered =
+                manifestsDir
+                    ?.listFiles { f ->
+                        f.isFile &&
+                            f.name.endsWith(".json") &&
+                            (target == null || f.name != "$target.json")
+                    }
+                    ?.map { it.path } ?: emptyList()
+            // Order of precedence (last wins): consumed manifests < inline config < user file.
             val fromManifests =
-                pathList("manifests", ",").fold(emptyMap<String, String>()) { acc, p ->
+                (pathList("manifests", ",") + discovered).fold(emptyMap<String, String>()) { acc, p
+                    ->
                     acc + readManifestFile(Paths.get(p))
                 }
+
+            val manifestOutput =
+                strPath("manifestOutput")?.let { File(it) }
+                    ?: manifestsDir?.let { dir -> target?.let { File(dir, "$it.json") } }
 
             return Kt2TsConfiguration(
                 clientDirectory = clientDirectory,
                 srcDirectory = clientDirectory.resolve(str("srcDirectory") ?: "src"),
                 generatedDirectory = str("generatedDirectory", "generated")!!,
-                dropPackage = str("dropPackage", "")!!,
-                mappings = fromManifests + ownMappings,
-                ownMappings = ownMappings,
+                dropPackagePrefix = str("dropPackagePrefix", "")!!,
+                mappings = fromManifests + inlineMappings + mappingsFromFile,
                 nominalStringMappings = stringList("nominalStringMappings", "|").toSet(),
                 nominalStringImport = str("nominalStringImport"),
                 nominalNumberMappings = stringList("nominalNumberMappings", "|").toSet(),
@@ -161,13 +181,13 @@ data class Kt2TsConfiguration(
                 mapClass = str("mapClass"),
                 mapClassFile = str("mapClassFile"),
                 nodeBinary = strPath("nodeBinary"),
-                prettierDependencyInstall = str("prettierDependencyInstall"),
+                packageManagerBinary = strPath("packageManagerBinary"),
                 prettierBinary = strPath("prettierBinary"),
                 absoluteImport = bool("absoluteImport"),
                 absoluteImportPrefix = str("absoluteImportPrefix"),
                 nestedClassSeparator = str("nestedClassSeparator", "$")!!,
                 discriminatorProperty = str("discriminatorProperty", "objectType")!!,
-                manifestOutput = strPath("manifestOutput")?.let { File(it) },
+                manifestOutput = manifestOutput,
                 debugFile = strPath("debugFile")?.let { File(it) },
             )
         }
@@ -221,7 +241,15 @@ data class Kt2TsConfiguration(
         // relative to the file's directory. Mappings as inline object are NOT path-resolved
         // (their values are TS import paths, kept as-is).
         private val pathKeys =
-            setOf("clientDirectory", "nodeBinary", "prettierBinary", "manifestOutput", "debugFile")
+            setOf(
+                "clientDirectory",
+                "nodeBinary",
+                "packageManagerBinary",
+                "prettierBinary",
+                "manifestOutput",
+                "manifestsDir",
+                "debugFile",
+            )
         private val pathListKeys = setOf("manifests")
 
         private fun resolvePaths(values: Map<String, Any?>, base: Path): Map<String, Any?> =

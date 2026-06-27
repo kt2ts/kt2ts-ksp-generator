@@ -12,7 +12,7 @@ object ImportWriter {
         val dir =
             ksFile.packageName
                 .asString()
-                .replace(conf.dropPackage, "")
+                .replace(conf.dropPackagePrefix, "")
                 // TODO what ??
                 //                .replace("..", ".")
                 .replace(".", "/")

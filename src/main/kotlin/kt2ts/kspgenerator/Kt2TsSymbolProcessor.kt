@@ -272,9 +272,13 @@ class Kt2TsSymbolProcessor(
         if (
             configuration.prettierBinary != null &&
                 configuration.clientDirectory.resolve(configuration.prettierBinary).notExists() &&
-                configuration.prettierDependencyInstall != null
+                configuration.packageManagerBinary != null
         ) {
-            ShellRunner.run(configuration.clientDirectory, configuration.prettierDependencyInstall)
+            ShellRunner.run(
+                configuration.clientDirectory,
+                configuration.packageManagerBinary,
+                "install",
+            )
         }
         result.forEach { (ksFile, path) ->
             // works if packages are ok
@@ -345,7 +349,7 @@ class Kt2TsSymbolProcessor(
                             .drop(configuration.generatedDirectory.length + 1)
                     }
                 val kotlinRelativePath =
-                    configuration.dropPackage.replace(".", "/").let { prefix ->
+                    configuration.dropPackagePrefix.replace(".", "/").let { prefix ->
                         val rest = relativeFilePath.dropLastWhile { it != '.' } + "kt"
                         if (prefix.isEmpty()) rest else "$prefix/$rest"
                     }
@@ -369,30 +373,35 @@ class Kt2TsSymbolProcessor(
                 debugReport?.appendLine("<h1>Manifest</h1>")
                 debugReport?.appendLine("skipped: absolute imports not configured")
             } else {
-                // The module's own manual mappings (java.time.*, UUID, … → hand-written TS helpers)
-                // exported in absolute form so consumers inherit them via the manifest instead of
-                // restating them. absolutePath leaves already-absolute (@lib) values untouched.
-                val fromOwnMappings =
-                    configuration.ownMappings.mapValues { (_, v) -> absolutePath(v, configuration) }
-                // Generated @GenerateTypescript classes win over any own-mapping with the same key.
-                val fromGeneratedClasses =
-                    parsingResult.mapNotNull { p ->
-                        val qn = p.type.declaration.qualifiedName?.asString() ?: return@mapNotNull null
-                        val f = p.type.declaration.containingFile ?: return@mapNotNull null
-                        qn to absolutePath(kotlinToTsFile(f, configuration), configuration)
-                    }
+                // [doc] the manifest lists this module's generated @GenerateTypescript classes only
+                // (FQN → absolute TS import path). Manual project mappings (java.time.*, UUID, …)
+                // are NOT exported: they are project config, redeclared once in the shared config,
+                // not part of generated output.
                 val manifestClasses =
-                    (fromOwnMappings + fromGeneratedClasses)
-                        .toList()
+                    parsingResult
+                        .mapNotNull { p ->
+                            val qn =
+                                p.type.declaration.qualifiedName?.asString()
+                                    ?: return@mapNotNull null
+                            val f = p.type.declaration.containingFile ?: return@mapNotNull null
+                            qn to absolutePath(kotlinToTsFile(f, configuration), configuration)
+                        }
                         .sortedBy { it.first }
-                        .toMap(LinkedHashMap())
+                // [doc] emit by hand (not org.json.JSONObject, which is HashMap-backed and would
+                // scramble the order) so `classes` stays alphabetically sorted and the file diffs
+                // cleanly between builds.
+                val classesBody =
+                    manifestClasses.joinToString(",\n") { (k, v) ->
+                        "    ${org.json.JSONObject.quote(k)}: ${org.json.JSONObject.quote(v)}"
+                    }
                 val manifest =
-                    org.json.JSONObject().apply {
-                        put("version", 1)
-                        put("classes", org.json.JSONObject(manifestClasses as Map<*, *>))
+                    if (manifestClasses.isEmpty()) {
+                        "{\n  \"version\": 1,\n  \"classes\": {}\n}"
+                    } else {
+                        "{\n  \"version\": 1,\n  \"classes\": {\n$classesBody\n  }\n}"
                     }
                 configuration.manifestOutput.parentFile?.mkdirs()
-                configuration.manifestOutput.writeText(manifest.toString(2))
+                configuration.manifestOutput.writeText(manifest)
                 debugReport?.appendLine("<h1>Manifest</h1>")
                 debugReport?.appendLine(
                     "wrote ${manifestClasses.size} entries to ${configuration.manifestOutput.absolutePath}"
