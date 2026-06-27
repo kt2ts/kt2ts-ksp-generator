@@ -352,6 +352,41 @@ internal class Kt2TsConfigurationTest {
         )
     }
 
+    // -------------------- nominalNumberMappings --------------------
+
+    @Test
+    fun `config reads nominalNumber mappings and import`(@TempDir tmp: Path) {
+        write(
+            tmp,
+            "kt2ts.json",
+            """
+            {
+              "clientDirectory": ".",
+              "nominalStringMappings": ["lite.common.domain.LiteId"],
+              "nominalNumberMappings": ["lite.common.domain.SomeNumberId", "lite.common.domain.Other"],
+              "nominalNumberImport": "@lite-eco/shared/utils/nominal-class"
+            }
+            """,
+        )
+        val cfg =
+            Kt2TsConfiguration.init(mapOf("kt2ts:config" to tmp.resolve("kt2ts.json").toString()))
+        assertEquals(setOf("lite.common.domain.LiteId"), cfg.nominalStringMappings)
+        assertEquals(
+            setOf("lite.common.domain.SomeNumberId", "lite.common.domain.Other"),
+            cfg.nominalNumberMappings,
+        )
+        assertEquals("@lite-eco/shared/utils/nominal-class", cfg.nominalNumberImport)
+    }
+
+    @Test
+    fun `nominalNumber mappings default to empty`(@TempDir tmp: Path) {
+        write(tmp, "kt2ts.json", """{"clientDirectory": "."}""")
+        val cfg =
+            Kt2TsConfiguration.init(mapOf("kt2ts:config" to tmp.resolve("kt2ts.json").toString()))
+        assertEquals(emptySet<String>(), cfg.nominalNumberMappings)
+        assertEquals(null, cfg.nominalNumberImport)
+    }
+
     // -------------------- kt2ts:target (single-file multi-target) --------------------
 
     @Test

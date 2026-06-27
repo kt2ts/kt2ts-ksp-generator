@@ -149,6 +149,8 @@ class Kt2TsSymbolProcessor(
                                     d,
                                     configuration.nominalStringMappings,
                                     configuration.nominalStringImport,
+                                    configuration.nominalNumberMappings,
+                                    configuration.nominalNumberImport,
                                 ) != null
                         val dependenciesImportsMapped: List<ClassMapping> =
                             parsed.flatMap { p ->
@@ -203,6 +205,8 @@ class Kt2TsSymbolProcessor(
                                         it,
                                         configuration.nominalStringMappings,
                                         configuration.nominalStringImport,
+                                        configuration.nominalNumberMappings,
+                                        configuration.nominalNumberImport,
                                     )
                                 }
                         dependenciesImportsMapped + dependenciesImports + classImports
@@ -248,6 +252,8 @@ class Kt2TsSymbolProcessor(
                                 configuration.mappings,
                                 configuration.nominalStringMappings,
                                 configuration.nominalStringImport,
+                                configuration.nominalNumberMappings,
+                                configuration.nominalNumberImport,
                                 mapClassMapping,
                                 configuration.nestedClassSeparator,
                                 configuration.discriminatorProperty,

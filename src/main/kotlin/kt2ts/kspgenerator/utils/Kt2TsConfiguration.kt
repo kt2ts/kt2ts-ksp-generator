@@ -19,6 +19,10 @@ data class Kt2TsConfiguration(
     val ownMappings: Map<String, String>,
     val nominalStringMappings: Set<String>,
     val nominalStringImport: String?,
+    // [doc] like nominalStringMappings, but emits `NominalNumber<'TypeName'>` instead — for value
+    // classes backed by a number (e.g. an Int/Long-based id) rather than a string.
+    val nominalNumberMappings: Set<String>,
+    val nominalNumberImport: String?,
     val interfaceAsTypes: Set<String>,
     val mapClass: String?,
     val mapClassFile: String?,
@@ -151,6 +155,8 @@ data class Kt2TsConfiguration(
                 ownMappings = ownMappings,
                 nominalStringMappings = stringList("nominalStringMappings", "|").toSet(),
                 nominalStringImport = str("nominalStringImport"),
+                nominalNumberMappings = stringList("nominalNumberMappings", "|").toSet(),
+                nominalNumberImport = str("nominalNumberImport"),
                 interfaceAsTypes = emptySet(),
                 mapClass = str("mapClass"),
                 mapClassFile = str("mapClassFile"),

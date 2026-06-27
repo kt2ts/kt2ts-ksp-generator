@@ -22,12 +22,21 @@ object ClassWriter {
         mappings: Map<String, String>,
         nominalStringMappings: Set<String>,
         nominalStringImport: String?,
+        nominalNumberMappings: Set<String>,
+        nominalNumberImport: String?,
         mapClassMapping: ClassMapping?,
         nestedClassSeparator: String = JACKSON_NESTED_SEPARATOR,
         discriminatorProperty: String = "objectType",
     ): StringBuilder {
         val d = parsed.type.declaration as? KSClassDeclaration ?: throw IllegalArgumentException()
-        val mapping = ClassMapper.mapClass(d, nominalStringMappings, nominalStringImport)
+        val mapping =
+            ClassMapper.mapClass(
+                d,
+                nominalStringMappings,
+                nominalStringImport,
+                nominalNumberMappings,
+                nominalNumberImport,
+            )
         val sb = StringBuilder()
         val sealedParents =
             (parsed.type.declaration as KSClassDeclaration)

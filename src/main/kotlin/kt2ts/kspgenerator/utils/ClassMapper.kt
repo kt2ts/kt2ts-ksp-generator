@@ -123,6 +123,8 @@ object ClassMapper {
         d: KSClassDeclaration,
         nominalStringMappings: Set<String>,
         nominalStringImport: String?,
+        nominalNumberMappings: Set<String>,
+        nominalNumberImport: String?,
     ): ClassMapping? {
         val ancestry = recursiveAncestry(d).mapNotNull { it.qualifiedName?.asString() }
         nominalStringMappings.forEach {
@@ -130,6 +132,14 @@ object ClassMapper {
                 return ClassMapping(
                     "NominalString<'${d.simpleName.asString()}'>",
                     nominalStringImport ?: "utils/nominal-class",
+                )
+            }
+        }
+        nominalNumberMappings.forEach {
+            if (it in ancestry) {
+                return ClassMapping(
+                    "NominalNumber<'${d.simpleName.asString()}'>",
+                    nominalNumberImport ?: "utils/nominal-class",
                 )
             }
         }

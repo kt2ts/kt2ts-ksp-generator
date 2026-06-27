@@ -17,6 +17,8 @@ internal class ImportWriterTest {
             ownMappings = emptyMap(),
             nominalStringMappings = emptySet(),
             nominalStringImport = null,
+            nominalNumberMappings = emptySet(),
+            nominalNumberImport = null,
             interfaceAsTypes = emptySet(),
             mapClass = null,
             mapClassFile = null,
