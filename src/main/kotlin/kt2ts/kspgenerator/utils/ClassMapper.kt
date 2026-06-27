@@ -43,7 +43,26 @@ object ClassMapper {
         if (qualifiedName != null) {
             val mapped = lookupMapping(qualifiedName, mappings)
             if (mapped != null) {
-                return ClassMapping(rawDecl.simpleName.asString(), mapped)
+                // [doc] keep the type arguments of a mapped generic (e.g. ClosedRange<LocalDate>)
+                // — a scalar mapping (LocalDate, UUID) simply has none. Each argument is resolved
+                // through the usual pipeline so its own mapping/nullability applies; the matching
+                // imports are gathered separately by collectMappedTypes walking the same tree.
+                val args = t.element?.typeArguments?.mapNotNull { it.type }.orEmpty()
+                val name =
+                    if (args.isEmpty()) {
+                        rawDecl.simpleName.asString()
+                    } else {
+                        rawDecl.simpleName.asString() +
+                            args.joinToString(", ", "<", ">") {
+                                nullablePropertyClassName(
+                                    it,
+                                    mappings,
+                                    mapClassMapping,
+                                    nestedClassSeparator,
+                                )
+                            }
+                    }
+                return ClassMapping(name, mapped)
             }
         }
         val d = rawDecl as? KSClassDeclaration ?: return null
