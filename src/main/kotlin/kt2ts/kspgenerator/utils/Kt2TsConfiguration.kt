@@ -19,6 +19,12 @@ data class Kt2TsConfiguration(
     // classes backed by a number (e.g. an Int/Long-based id) rather than a string.
     val nominalNumberMappings: Set<String>,
     val nominalNumberImport: String?,
+    // [doc] when set, an `export const xEnumValues: X[] = enumValues<X>()(...)` array literal is
+    // generated under every enum's `export type X = ...` declaration, and an
+    // `import { enumValues } from '<this path>'` is added to each file that contains an enum. The
+    // value is the TS import path of the `enumValues` helper (e.g. "domain/enum-values.ts"). Left
+    // null, no such const is emitted (historical behaviour).
+    val enumValues: String?,
     val interfaceAsTypes: Set<String>,
     val mapClass: String?,
     val mapClassFile: String?,
@@ -177,6 +183,7 @@ data class Kt2TsConfiguration(
                 nominalStringImport = str("nominalStringImport"),
                 nominalNumberMappings = stringList("nominalNumberMappings", "|").toSet(),
                 nominalNumberImport = str("nominalNumberImport"),
+                enumValues = str("enumValues"),
                 interfaceAsTypes = emptySet(),
                 mapClass = str("mapClass"),
                 mapClassFile = str("mapClassFile"),

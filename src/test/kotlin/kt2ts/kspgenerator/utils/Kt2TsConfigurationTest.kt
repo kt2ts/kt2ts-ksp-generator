@@ -176,6 +176,7 @@ internal class Kt2TsConfigurationTest {
               "mapClass": "Record",
               "nominalStringMappings": ["lite.common.domain.LiteId"],
               "nominalStringImport": "@lite-eco/shared/utils/nominal-class",
+              "enumValues": "domain/enum-values.ts",
               "mappings": { "java.util.UUID": "domain/uuid.ts" }
             }
             """,
@@ -191,7 +192,29 @@ internal class Kt2TsConfigurationTest {
         assertEquals("Record", cfg.mapClass)
         assertEquals(setOf("lite.common.domain.LiteId"), cfg.nominalStringMappings)
         assertEquals("@lite-eco/shared/utils/nominal-class", cfg.nominalStringImport)
+        assertEquals("domain/enum-values.ts", cfg.enumValues)
         assertEquals(mapOf("java.util.UUID" to "domain/uuid.ts"), cfg.mappings)
+    }
+
+    @Test
+    fun `enumValues defaults to null when absent`(@TempDir tmp: Path) {
+        write(tmp, "kt2ts.json", """{"clientDirectory": "."}""")
+        val cfg =
+            Kt2TsConfiguration.init(mapOf("kt2ts:config" to tmp.resolve("kt2ts.json").toString()))
+        assertEquals(null, cfg.enumValues)
+    }
+
+    @Test
+    fun `enumValues can be set via a KSP arg`(@TempDir tmp: Path) {
+        write(tmp, "kt2ts.json", """{"clientDirectory": "."}""")
+        val cfg =
+            Kt2TsConfiguration.init(
+                mapOf(
+                    "kt2ts:config" to tmp.resolve("kt2ts.json").toString(),
+                    "kt2ts:enumValues" to "domain/enum-values.ts",
+                )
+            )
+        assertEquals("domain/enum-values.ts", cfg.enumValues)
     }
 
     @Test
