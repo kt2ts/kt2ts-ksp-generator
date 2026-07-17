@@ -209,7 +209,20 @@ class Kt2TsSymbolProcessor(
                                         configuration.nominalNumberImport,
                                     )
                                 }
-                        dependenciesImportsMapped + dependenciesImports + classImports
+                        // [doc] files that contain at least one enum need the `enumValues` helper
+                        // imported, since the generated `xEnumValues` const literals call it. Only
+                        // when the feature is configured (configuration.enumValues != null).
+                        val enumValuesImport =
+                            configuration.enumValues?.takeIf {
+                                parsed.any { p ->
+                                    (p.type.declaration as? KSClassDeclaration)?.classKind ==
+                                        ClassKind.ENUM_CLASS
+                                }
+                            }?.let { listOf(ClassMapping("enumValues", it)) } ?: emptyList()
+                        dependenciesImportsMapped +
+                            dependenciesImports +
+                            classImports +
+                            enumValuesImport
                     }
                     val sb = StringBuilder()
                     val tsFile = kotlinToTsFile(ksFile, configuration)
@@ -257,6 +270,7 @@ class Kt2TsSymbolProcessor(
                                 mapClassMapping,
                                 configuration.nestedClassSeparator,
                                 configuration.discriminatorProperty,
+                                emitEnumValues = configuration.enumValues != null,
                             )
                         )
                     }

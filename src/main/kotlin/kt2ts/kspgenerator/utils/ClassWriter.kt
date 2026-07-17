@@ -27,6 +27,10 @@ object ClassWriter {
         mapClassMapping: ClassMapping?,
         nestedClassSeparator: String = JACKSON_NESTED_SEPARATOR,
         discriminatorProperty: String = "objectType",
+        // [doc] when true, emit an `export const xEnumValues: X[] = enumValues<X>()(...)` literal
+        // under every generated enum type. The `enumValues` helper it references is imported
+        // separately by the caller (see Kt2TsSymbolProcessor). Null/false leaves enums untouched.
+        emitEnumValues: Boolean = false,
     ): StringBuilder {
         val d = parsed.type.declaration as? KSClassDeclaration ?: throw IllegalArgumentException()
         val mapping =
@@ -113,12 +117,26 @@ object ClassWriter {
                 }
 
                 ClassKind.ENUM_CLASS -> {
-                    sb.appendLine("export type ${className(d, nestedClassSeparator)} = ")
-                    d.declarations
-                        .filterIsInstance<KSClassDeclaration>()
-                        .filter { it.classKind == ClassKind.ENUM_ENTRY }
-                        .forEach { sb.appendLine(" | '${it.simpleName.asString()}'") }
+                    val typeName = className(d, nestedClassSeparator)
+                    val entries =
+                        d.declarations
+                            .filterIsInstance<KSClassDeclaration>()
+                            .filter { it.classKind == ClassKind.ENUM_ENTRY }
+                            .map { it.simpleName.asString() }
+                            .toList()
+                    sb.appendLine("export type $typeName = ")
+                    entries.forEach { sb.appendLine(" | '$it'") }
                     sb.appendLine("")
+                    if (emitEnumValues) {
+                        // [doc] `Role` -> `roleEnumValues`; the runtime array doubles as the
+                        // exhaustiveness check enforced by the `enumValues<X>()` helper.
+                        val constName = typeName.replaceFirstChar { it.lowercase() } + "EnumValues"
+                        val values = entries.joinToString(", ") { "'$it'" }
+                        sb.appendLine(
+                            "export const $constName: $typeName[] = enumValues<$typeName>()($values);"
+                        )
+                        sb.appendLine("")
+                    }
                 }
 
                 ClassKind.ENUM_ENTRY ->
