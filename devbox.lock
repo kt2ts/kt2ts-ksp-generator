@@ -54,39 +54,31 @@
         }
       }
     },
-    "jdk@17.0.14+7": {
-      "last_modified": "2025-05-16T20:19:48Z",
-      "resolved": "github:NixOS/nixpkgs/12a55407652e04dcf2309436eb06fef0d3713ef3#jdk17",
+    "jdk@18.0.0": {
+      "last_modified": "2022-11-04T08:04:30Z",
+      "resolved": "github:NixOS/nixpkgs/01e9ba9666a3fb137621f35d012710bb5af44860#jdk18",
       "source": "devbox-search",
-      "version": "17.0.14+7",
+      "version": "18.0.0",
       "systems": {
-        "aarch64-linux": {
+        "aarch64-darwin": {
           "outputs": [
             {
               "name": "out",
-              "path": "/nix/store/zhys88jj19v027apz0m6hs0fhx80cwbs-openjdk-17.0.14+7",
+              "path": "/nix/store/jcm7z2mbpmnscbm9aa3v05hi2b0pmhzs-zulu18.28.13-ca-jdk-18.0.0",
               "default": true
-            },
-            {
-              "name": "debug",
-              "path": "/nix/store/2fnirdq86nrvrlzcb6fxi2divj55pgq1-openjdk-17.0.14+7-debug"
             }
           ],
-          "store_path": "/nix/store/zhys88jj19v027apz0m6hs0fhx80cwbs-openjdk-17.0.14+7"
+          "store_path": "/nix/store/jcm7z2mbpmnscbm9aa3v05hi2b0pmhzs-zulu18.28.13-ca-jdk-18.0.0"
         },
-        "x86_64-linux": {
+        "x86_64-darwin": {
           "outputs": [
             {
               "name": "out",
-              "path": "/nix/store/063dnz6gcvjwa0caiv637adqci11gap8-openjdk-17.0.14+7",
+              "path": "/nix/store/5pabg866dpwpi9v7fzkd7yk4q6f95xlf-zulu18.28.13-ca-jdk-18.0.0",
               "default": true
-            },
-            {
-              "name": "debug",
-              "path": "/nix/store/7zi5xnq5f98zfkwcc0qr872gsk94x2fj-openjdk-17.0.14+7-debug"
             }
           ],
-          "store_path": "/nix/store/063dnz6gcvjwa0caiv637adqci11gap8-openjdk-17.0.14+7"
+          "store_path": "/nix/store/5pabg866dpwpi9v7fzkd7yk4q6f95xlf-zulu18.28.13-ca-jdk-18.0.0"
         }
       }
     }
