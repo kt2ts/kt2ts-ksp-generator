@@ -51,7 +51,7 @@ class Kt2TsSymbolProcessor(
             resolver
                 .getSymbolsWithAnnotation(GenerateTypescript::class.java.name)
                 .filterIsInstance<KSClassDeclaration>()
-        processSymbols(symbols.toList(), resolver.getAllFiles().toList(), startTime)
+        processSymbols(symbols.toList(), resolver.getAllFiles().toList(), startTime, resolver)
         val unableToProcess = symbols.filterNot { it.validate() }.toList()
         return unableToProcess
     }
@@ -60,6 +60,7 @@ class Kt2TsSymbolProcessor(
         symbols: List<KSClassDeclaration>,
         modifiedFiles: List<KSFile>,
         startTime: Long,
+        resolver: Resolver? = null,
     ) {
         if (symbols.isEmpty()) {
             return
@@ -73,6 +74,7 @@ class Kt2TsSymbolProcessor(
         // [doc] surface mapping → missing-file mistakes at generation time rather than at TS
         // compile time, where the chain of imports makes the original culprit hard to locate.
         verifyMappingTargets(configuration, debugReport)
+        verifyNominalMappings(configuration, resolver, debugReport)
         debugReport?.apply {
             appendLine("<h1>Initial symbols selection</h1>")
             symbols
@@ -116,6 +118,10 @@ class Kt2TsSymbolProcessor(
         //        val importsMap = parsingResult.associateBy { it.declaration }
         val parsingResultMap = parsingResult.associateBy { it.type.declaration }
         val tempDir = Files.createTempDirectory("kt2ts-")
+        // [doc] qualified names that actually produced a TS declaration. Not every parsed class
+        // does: a plain interface, an object outside a sealed hierarchy… emit nothing. Only these
+        // may go into the manifest, or a consumer module would import a type that does not exist.
+        val declaredTypes = mutableSetOf<String>()
         debugReport?.apply {
             appendLine("<h1>Temp dir </h1>")
             appendLine(tempDir.absolutePathString())
@@ -143,15 +149,26 @@ class Kt2TsSymbolProcessor(
                         // NominalString<'X'>`
                         // never references its property types; emitting their imports is dead code
                         // (e.g. an unused `import { UUID }` on every ids.generated.ts).
-                        fun bodyEmitsNoPropertyAccess(d: KSClassDeclaration): Boolean =
-                            d.classKind == ClassKind.ENUM_CLASS ||
+                        fun bodyEmitsNoPropertyAccess(d: KSClassDeclaration): Boolean {
+                            if (d.classKind == ClassKind.ENUM_CLASS) {
+                                return true
+                            }
+                            val mapping =
                                 ClassMapper.mapClass(
                                     d,
                                     configuration.nominalStringMappings,
                                     configuration.nominalStringImport,
                                     configuration.nominalNumberMappings,
                                     configuration.nominalNumberImport,
-                                ) != null
+                                    configuration.mappings,
+                                    mapClassMapping,
+                                    configuration.nestedClassSeparator,
+                                ) ?: return false
+                            // [doc] a value class aliased to another generated type (`export type
+                            // MimeTypeSet = MimeType[]`) does reference its property type, and so
+                            // still needs the import the general path would emit.
+                            return !mapping.referencesPropertyTypes
+                        }
                         val dependenciesImportsMapped: List<ClassMapping> =
                             parsed.flatMap { p ->
                                 val d = p.type.declaration as KSClassDeclaration
@@ -207,18 +224,22 @@ class Kt2TsSymbolProcessor(
                                         configuration.nominalStringImport,
                                         configuration.nominalNumberMappings,
                                         configuration.nominalNumberImport,
+                                        configuration.mappings,
+                                        mapClassMapping,
+                                        configuration.nestedClassSeparator,
                                     )
                                 }
-                        // [doc] files that contain at least one enum need the `enumValues` helper
-                        // imported, since the generated `xEnumValues` const literals call it. Only
-                        // when the feature is configured (configuration.enumValues != null).
+                        // [doc] the `enumValues` helper is imported once per file that declares at
+                        // least one enum, independently of the property-type imports above.
                         val enumValuesImport =
-                            configuration.enumValues?.takeIf {
-                                parsed.any { p ->
-                                    (p.type.declaration as? KSClassDeclaration)?.classKind ==
-                                        ClassKind.ENUM_CLASS
+                            configuration.enumValues
+                                ?.takeIf {
+                                    parsed.any { p ->
+                                        (p.type.declaration as? KSClassDeclaration)?.classKind ==
+                                            ClassKind.ENUM_CLASS
+                                    }
                                 }
-                            }?.let { listOf(ClassMapping("enumValues", it)) } ?: emptyList()
+                                ?.let { listOf(ClassMapping("enumValues", it)) } ?: emptyList()
                         dependenciesImportsMapped +
                             dependenciesImports +
                             classImports +
@@ -259,7 +280,7 @@ class Kt2TsSymbolProcessor(
                     // [doc] restarting from file here (instead of using directly parsed) permits
                     // order conservation
                     parsed.forEach {
-                        sb.append(
+                        val body =
                             ClassWriter.toTs(
                                 it,
                                 configuration.mappings,
@@ -270,9 +291,12 @@ class Kt2TsSymbolProcessor(
                                 mapClassMapping,
                                 configuration.nestedClassSeparator,
                                 configuration.discriminatorProperty,
-                                emitEnumValues = configuration.enumValues != null,
+                                configuration.enumValues != null,
                             )
-                        )
+                        if (body.isNotEmpty()) {
+                            it.type.declaration.qualifiedName?.asString()?.let(declaredTypes::add)
+                        }
+                        sb.append(body)
                     }
                     Files.write(file, sb.toString().toByteArray())
                     ksFile to file
@@ -397,6 +421,7 @@ class Kt2TsSymbolProcessor(
                             val qn =
                                 p.type.declaration.qualifiedName?.asString()
                                     ?: return@mapNotNull null
+                            if (qn !in declaredTypes) return@mapNotNull null
                             val f = p.type.declaration.containingFile ?: return@mapNotNull null
                             qn to absolutePath(kotlinToTsFile(f, configuration), configuration)
                         }
@@ -433,6 +458,53 @@ class Kt2TsSymbolProcessor(
             configuration.debugFile.parentFile.mkdirs()
             configuration.debugFile.writeText(debugReport.toString())
         }
+    }
+
+    // [doc] a nominalStringMappings / nominalNumberMappings entry that resolves to no class is
+    // silently inert: the classes that used to inherit that marker fall back to `export interface`
+    // and the mistake only surfaces as a tsc error in the client, far from its cause. Happens as
+    // soon as a marker base class is renamed or dropped — typically when migrating it to value
+    // classes, which no longer need a marker at all.
+    private fun verifyNominalMappings(
+        configuration: Kt2TsConfiguration,
+        resolver: Resolver?,
+        debugReport: StringBuilder?,
+    ) {
+        debugReport?.appendLine("<h1>Nominal mappings</h1>")
+        val configured = configuration.nominalStringMappings + configuration.nominalNumberMappings
+        if (configured.isEmpty()) {
+            debugReport?.appendLine("none configured")
+            return
+        }
+        if (resolver == null) {
+            debugReport?.appendLine("skipped: no resolver available")
+            return
+        }
+        val unresolved =
+            configured.filter { qualifiedName ->
+                runCatching {
+                        resolver.getClassDeclarationByName(
+                            resolver.getKSNameFromString(qualifiedName)
+                        )
+                    }
+                    .getOrNull() == null
+            }
+        if (unresolved.isEmpty()) {
+            debugReport?.appendLine("all ${configured.size} nominal mapping(s) resolve to a class")
+            return
+        }
+        val msg = buildString {
+            appendLine(
+                "[kt2ts] ${unresolved.size} nominal mapping(s) resolve to no class in this " +
+                    "compilation unit — classes that inherit them will be emitted as " +
+                    "`export interface` instead of a nominal type. Either the marker was renamed " +
+                    "or removed, or it belongs to another module and should be declared under the " +
+                    "matching `targets` section of the config:"
+            )
+            unresolved.forEach { appendLine("  $it") }
+        }
+        logger.warn(msg)
+        debugReport?.appendLine(msg)
     }
 
     private fun verifyMappingTargets(

@@ -67,14 +67,25 @@ object ClassParser {
         // [doc] type parameters (T, K…), type aliases, etc. are not classes to descend into.
         val d = t.declaration as? KSClassDeclaration ?: return data
         val dependencies =
-            d.declarations
-                //                .mapNotNull { (it as?
-                // KSPropertyDeclaration)?.type?.resolve()?.declaration }
-                .filterIsInstance<KSPropertyDeclaration>()
-                .flatMap { mapDependencies(it.type, mappings, mapClassMapping) }
-                //                .map { it.resolve() }
-                //                .filterIsInstance<KSClassDeclaration>()
-                //                .mapNotNull { mapDependency(it) }
+            // [doc] a value class is emitted as an alias of what it wraps, never as an object, so
+            // its dependency is the unwrapped type — not the intermediate value classes. Without
+            // this, `UserAccountOperationToken(SecretString(String))` would pull SecretString in
+            // as a dependency, and SecretString has no TS declaration of its own to import.
+            if (ClassMapper.isValueClass(d)) {
+                    ClassMapper.valueClassUnderlying(d)
+                        ?.let { ClassMapper.unwrapValueClass(it) }
+                        ?.let { mapDependencies(it, mappings, mapClassMapping) } ?: emptyList()
+                } else {
+                    d.declarations
+                        //                .mapNotNull { (it as?
+                        // KSPropertyDeclaration)?.type?.resolve()?.declaration }
+                        .filterIsInstance<KSPropertyDeclaration>()
+                        .flatMap { mapDependencies(it.type, mappings, mapClassMapping) }
+                        .toList()
+                    //                .map { it.resolve() }
+                    //                .filterIsInstance<KSClassDeclaration>()
+                    //                .mapNotNull { mapDependency(it) }
+                }
                 .toSet()
         val withCurrent = data + Parsed(t, d.containingFile, dependencies)
         // [doc] dedup by qualifiedName: KSType equality is not stable across resolve() calls.
