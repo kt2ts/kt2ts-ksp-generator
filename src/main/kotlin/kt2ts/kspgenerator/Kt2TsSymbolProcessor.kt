@@ -29,6 +29,7 @@ import kt2ts.kspgenerator.utils.ImportWriter.generatedFileExtention
 import kt2ts.kspgenerator.utils.ImportWriter.kotlinToTsFile
 import kt2ts.kspgenerator.utils.ImportWriter.relativePath
 import kt2ts.kspgenerator.utils.Kt2TsConfiguration
+import kt2ts.kspgenerator.utils.ParserWriter
 import kt2ts.kspgenerator.utils.ShellRunner
 import kt2ts.kspgenerator.utils.prettyPrint
 
@@ -94,6 +95,14 @@ class Kt2TsSymbolProcessor(
                 ClassMapping("Record", null)
             }
         }
+        // [doc] a generated type's parser lives in the very file the type is written to, so the
+        // resolution only needs to know where a class lands — no extra lookup table.
+        val parserContext =
+            ParserWriter.Context(
+                configuration = configuration,
+                mapClassMapping = mapClassMapping,
+                tsFileOf = { d -> d.containingFile?.let { kotlinToTsFile(it, configuration) } },
+            )
         val parsingResult =
             symbols
                 .fold(emptySet<ClassParser.Parsed>()) { acc, declaration ->
@@ -122,6 +131,10 @@ class Kt2TsSymbolProcessor(
         // does: a plain interface, an object outside a sealed hierarchy… emit nothing. Only these
         // may go into the manifest, or a consumer module would import a type that does not exist.
         val declaredTypes = mutableSetOf<String>()
+        // [doc] qualified name → revive function actually written, for the manifest `parsers`
+        // block. A consumer module cannot infer it: only the producer knows which of its types got
+        // a parser at all (an enum or a nominal alias gets none).
+        val declaredParsers = mutableMapOf<String, String>()
         debugReport?.apply {
             appendLine("<h1>Temp dir </h1>")
             appendLine(tempDir.absolutePathString())
@@ -143,6 +156,15 @@ class Kt2TsSymbolProcessor(
                     val file = tempDir.resolve(kotlinToTsFile(ksFile, configuration))
                     //                debugReport?.appendLine("$file")
                     file.parent.toFile().mkdirs()
+                    // [doc] index-aligned with `parsed`: null where the class gets no parser (an
+                    // enum, a nominal alias, a bare interface). Resolved before the imports so the
+                    // functions the bodies call can be imported.
+                    val parserModels =
+                        parsed.map { p ->
+                            (p.type.declaration as? KSClassDeclaration)?.let {
+                                ParserWriter.parserOf(it, parserContext)
+                            }
+                        }
                     // TODO un imports writer...
                     val imports = let {
                         // [doc] a class whose body collapses to `export type X =
@@ -240,10 +262,19 @@ class Kt2TsSymbolProcessor(
                                     }
                                 }
                                 ?.let { listOf(ClassMapping("enumValues", it)) } ?: emptyList()
+                        // [doc] the revive functions the parser bodies call: a mapped type's, from
+                        // the file the configuration points at, and a generated type's, from its
+                        // own generated file (including another module's, resolved through the
+                        // manifest `parsers` block).
+                        val parserImports =
+                            parserModels.filterNotNull().flatMap {
+                                ParserWriter.requiredImports(it)
+                            }
                         dependenciesImportsMapped +
                             dependenciesImports +
                             classImports +
-                            enumValuesImport
+                            enumValuesImport +
+                            parserImports
                     }
                     val sb = StringBuilder()
                     val tsFile = kotlinToTsFile(ksFile, configuration)
@@ -279,7 +310,7 @@ class Kt2TsSymbolProcessor(
                     //                val keepDeclarations = parsed.map { it.type.declaration }
                     // [doc] restarting from file here (instead of using directly parsed) permits
                     // order conservation
-                    parsed.forEach {
+                    parsed.forEachIndexed { i, it ->
                         val body =
                             ClassWriter.toTs(
                                 it,
@@ -297,6 +328,14 @@ class Kt2TsSymbolProcessor(
                             it.type.declaration.qualifiedName?.asString()?.let(declaredTypes::add)
                         }
                         sb.append(body)
+                        // [doc] written right after the type it revives rather than grouped at the
+                        // end of the file, so a type and its parser stay readable together.
+                        parserModels[i]?.let { model ->
+                            sb.append(ParserWriter.emit(model))
+                            it.type.declaration.qualifiedName?.asString()?.let { qn ->
+                                declaredParsers[qn] = model.function
+                            }
+                        }
                     }
                     Files.write(file, sb.toString().toByteArray())
                     ksFile to file
@@ -429,16 +468,33 @@ class Kt2TsSymbolProcessor(
                 // [doc] emit by hand (not org.json.JSONObject, which is HashMap-backed and would
                 // scramble the order) so `classes` stays alphabetically sorted and the file diffs
                 // cleanly between builds.
-                val classesBody =
-                    manifestClasses.joinToString(",\n") { (k, v) ->
+                fun block(entries: List<Pair<String, String>>) =
+                    entries.joinToString(",\n") { (k, v) ->
                         "    ${org.json.JSONObject.quote(k)}: ${org.json.JSONObject.quote(v)}"
                     }
-                val manifest =
+                val classesBody = block(manifestClasses)
+                // [doc] emitted only when parsers were generated, and only for the classes the
+                // manifest declares — an older kt2ts simply ignores the key.
+                val manifestParsers =
+                    manifestClasses.mapNotNull { (qn, _) -> declaredParsers[qn]?.let { qn to it } }
+                val manifest = buildString {
+                    appendLine("{")
+                    appendLine("  \"version\": 1,")
                     if (manifestClasses.isEmpty()) {
-                        "{\n  \"version\": 1,\n  \"classes\": {}\n}"
+                        appendLine("  \"classes\": {}")
                     } else {
-                        "{\n  \"version\": 1,\n  \"classes\": {\n$classesBody\n  }\n}"
+                        appendLine("  \"classes\": {")
+                        appendLine(classesBody)
+                        append("  }")
+                        appendLine(if (manifestParsers.isEmpty()) "" else ",")
                     }
+                    if (manifestParsers.isNotEmpty()) {
+                        appendLine("  \"parsers\": {")
+                        appendLine(block(manifestParsers))
+                        appendLine("  }")
+                    }
+                    append("}")
+                }
                 configuration.manifestOutput.parentFile?.mkdirs()
                 configuration.manifestOutput.writeText(manifest)
                 debugReport?.appendLine("<h1>Manifest</h1>")

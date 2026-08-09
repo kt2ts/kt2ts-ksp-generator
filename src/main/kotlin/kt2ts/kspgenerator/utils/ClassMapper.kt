@@ -306,11 +306,17 @@ object ClassMapper {
     // hits are preferred; otherwise any key containing `*` is treated as a glob (single `*`
     // matches one segment, i.e. `[^.]*`; `**` matches across dots). Among multiple matching
     // patterns, the longest pattern (the most specific) wins to make conflicts deterministic.
-    internal fun lookupMapping(qualifiedName: String, mappings: Map<String, String>): String? {
-        mappings[qualifiedName]?.let {
+    internal fun lookupMapping(qualifiedName: String, mappings: Map<String, String>): String? =
+        lookupEntry(qualifiedName, mappings)
+
+    // [doc] same resolution for any table keyed by qualified name — the TS file table and the
+    // parser table are configured together and must resolve a class the same way, patterns
+    // included.
+    internal fun <T> lookupEntry(qualifiedName: String, entries: Map<String, T>): T? {
+        entries[qualifiedName]?.let {
             return it
         }
-        return mappings
+        return entries
             .filterKeys { it.contains('*') }
             .filterKeys { patternMatches(it, qualifiedName) }
             .maxByOrNull { it.key.length }
