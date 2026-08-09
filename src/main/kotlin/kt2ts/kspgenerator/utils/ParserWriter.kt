@@ -381,6 +381,11 @@ object ParserWriter {
         // [doc] a type parameter (T, K…) is not statically resolvable: leave the value raw rather
         // than emit a call that may not match what the argument actually is.
         if (d is KSTypeParameter) return Conversion.Identity
+        // [doc] a parser only ever exists in a file this generation writes. Anything declared
+        // elsewhere and not mapped — a Kotlin scalar, a JDK type, a class from a jar — is left
+        // raw; without this guard `kotlin.String` would resolve as a plain class and get a call
+        // to a `parseString` nobody ever writes.
+        if (d.containingFile == null) return Conversion.Identity
         // A generated type of this compilation unit: its parser lives in its own generated file.
         val function = parserFunctionOf(d, ctx) ?: return Conversion.Identity
         return Conversion.Call(function, ctx.tsFileOf(d))
