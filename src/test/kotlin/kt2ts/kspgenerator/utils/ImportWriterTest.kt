@@ -19,7 +19,6 @@ internal class ImportWriterTest {
             nominalNumberMappings = emptySet(),
             nominalNumberImport = null,
             enumValues = null,
-            interfaceAsTypes = emptySet(),
             mapClass = null,
             mapClassFile = null,
             nodeBinary = null,

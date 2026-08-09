@@ -27,9 +27,6 @@ object ClassWriter {
         mapClassMapping: ClassMapping?,
         nestedClassSeparator: String = JACKSON_NESTED_SEPARATOR,
         discriminatorProperty: String = "objectType",
-        // [doc] when true, emit an `export const xEnumValues: X[] = enumValues<X>()(...)` literal
-        // under every generated enum type. The `enumValues` helper it references is imported
-        // separately by the caller (see Kt2TsSymbolProcessor). Null/false leaves enums untouched.
         emitEnumValues: Boolean = false,
     ): StringBuilder {
         val d = parsed.type.declaration as? KSClassDeclaration ?: throw IllegalArgumentException()
@@ -40,6 +37,9 @@ object ClassWriter {
                 nominalStringImport,
                 nominalNumberMappings,
                 nominalNumberImport,
+                mappings,
+                mapClassMapping,
+                nestedClassSeparator,
             )
         val sb = StringBuilder()
         val sealedParents =
@@ -120,23 +120,25 @@ object ClassWriter {
                 }
 
                 ClassKind.ENUM_CLASS -> {
-                    val typeName = className(d, nestedClassSeparator)
                     val entries =
                         d.declarations
                             .filterIsInstance<KSClassDeclaration>()
                             .filter { it.classKind == ClassKind.ENUM_ENTRY }
                             .map { it.simpleName.asString() }
                             .toList()
+                    val typeName = className(d, nestedClassSeparator)
                     sb.appendLine("export type $typeName = ")
                     entries.forEach { sb.appendLine(" | '$it'") }
                     sb.appendLine("")
+                    // [doc] the union type exists only at compile time; a project that needs to
+                    // iterate the enum at runtime (a <select>, a filter list…) needs this array
+                    // too, and keeping it generated is the only way it cannot drift from Kotlin.
                     if (emitEnumValues) {
-                        // [doc] `Role` -> `roleEnumValues`; the runtime array doubles as the
-                        // exhaustiveness check enforced by the `enumValues<X>()` helper.
-                        val constName = typeName.replaceFirstChar { it.lowercase() } + "EnumValues"
+                        val constName = enumValuesConstName(typeName)
                         val values = entries.joinToString(", ") { "'$it'" }
                         sb.appendLine(
-                            "export const $constName: $typeName[] = enumValues<$typeName>()($values);"
+                            "export const $constName: $typeName[] = " +
+                                "enumValues<$typeName>()($values);"
                         )
                         sb.appendLine("")
                     }
@@ -184,6 +186,13 @@ object ClassWriter {
         }
         return sb
     }
+
+    // [doc] name of the runtime companion array of an enum: the TS type name lower-camel-cased,
+    // suffixed with EnumValues. A nested enum keeps its separator in the name (`Outer$Inner` ->
+    // `outer$InnerEnumValues`), which is not a valid identifier — configure nestedClassSeparator
+    // to something identifier-safe if the project generates enums nested in another class.
+    internal fun enumValuesConstName(typeName: String) =
+        typeName.replaceFirstChar { it.lowercase() } + "EnumValues"
 
     // [doc] inspects @JsonTypeInfo (matched by short name to avoid a Jackson runtime dependency)
     // on a sealed parent and returns its `property = "…"` argument, or null if absent.

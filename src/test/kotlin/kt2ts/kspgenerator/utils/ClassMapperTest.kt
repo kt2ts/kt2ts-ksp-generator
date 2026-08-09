@@ -57,4 +57,39 @@ internal class ClassMapperTest {
         assertTrue(ClassMapper.patternMatches("java.util.UUID", "java.util.UUID"))
         assertFalse(ClassMapper.patternMatches("java.util.UUID", "javaXutil.UUID"))
     }
+
+    @Test
+    fun `value class over a string-like type is nominal string`() {
+        assertEquals(
+            ClassMapper.NominalKind.STRING,
+            ClassMapper.nominalKind(String::class.qualifiedName),
+        )
+        assertEquals(ClassMapper.NominalKind.STRING, ClassMapper.nominalKind("kotlin.Char"))
+    }
+
+    @Test
+    fun `value class over a UUID stays nominal, it must not collapse to the mapped UUID type`() {
+        // an id is exactly what a value class is for: UserId must not accept a UserSessionId
+        assertEquals(ClassMapper.NominalKind.STRING, ClassMapper.nominalKind("java.util.UUID"))
+    }
+
+    @Test
+    fun `value class over a number is nominal number`() {
+        listOf("kotlin.Int", "kotlin.Long", "java.math.BigDecimal", "java.math.BigInteger")
+            .forEach {
+                assertEquals(ClassMapper.NominalKind.NUMBER, ClassMapper.nominalKind(it), it)
+            }
+    }
+
+    @Test
+    fun `value class over a boolean has no nominal helper`() {
+        assertEquals(ClassMapper.NominalKind.BOOLEAN, ClassMapper.nominalKind("kotlin.Boolean"))
+    }
+
+    @Test
+    fun `value class over a non-scalar gets no nominal kind, so it is aliased transparently`() {
+        assertNull(ClassMapper.nominalKind("java.time.LocalDate"))
+        assertNull(ClassMapper.nominalKind("com.example.SomeDto"))
+        assertNull(ClassMapper.nominalKind(null))
+    }
 }
