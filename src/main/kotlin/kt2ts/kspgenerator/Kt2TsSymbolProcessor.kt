@@ -536,7 +536,14 @@ class Kt2TsSymbolProcessor(
     ) {
         debugReport?.appendLine("<h1>Mapping targets</h1>")
         val missing = mutableListOf<Pair<String, String>>()
-        configuration.mappings.forEach { (qn, path) ->
+        // [doc] a parser can be exported from another file than the type (`parserTsFile`); check
+        // both, a missing parser file is the same class of mistake as a missing type file.
+        val targets =
+            configuration.mappings +
+                configuration.parsers.entries.mapNotNull { (qn, p) ->
+                    p.tsFile?.let { "$qn (parser ${p.name})" to it }
+                }
+        targets.forEach { (qn, path) ->
             // Skip package-style paths (npm packages, absolute aliases): nothing to check on disk.
             if (path.startsWith("@") || path.startsWith("./") || path.startsWith("../")) {
                 return@forEach
