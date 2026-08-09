@@ -19,7 +19,10 @@ data class Kt2TsConfiguration(
     // classes backed by a number (e.g. an Int/Long-based id) rather than a string.
     val nominalNumberMappings: Set<String>,
     val nominalNumberImport: String?,
-    val interfaceAsTypes: Set<String>,
+    // [doc] TS file exporting the `enumValues` helper. When set, every generated enum also gets a
+    // `export const xxxEnumValues: Xxx[] = enumValues<Xxx>()('A', 'B')` companion, so the client
+    // can iterate an enum the generated union type alone does not expose at runtime.
+    val enumValues: String?,
     val mapClass: String?,
     val mapClassFile: String?,
     val nodeBinary: String?,
@@ -177,7 +180,7 @@ data class Kt2TsConfiguration(
                 nominalStringImport = str("nominalStringImport"),
                 nominalNumberMappings = stringList("nominalNumberMappings", "|").toSet(),
                 nominalNumberImport = str("nominalNumberImport"),
-                interfaceAsTypes = emptySet(),
+                enumValues = str("enumValues"),
                 mapClass = str("mapClass"),
                 mapClassFile = str("mapClassFile"),
                 nodeBinary = strPath("nodeBinary"),

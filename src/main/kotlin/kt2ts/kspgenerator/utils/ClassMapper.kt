@@ -2,13 +2,24 @@ package kt2ts.kspgenerator.utils
 
 import com.google.devtools.ksp.symbol.KSClassDeclaration
 import com.google.devtools.ksp.symbol.KSTypeReference
+import com.google.devtools.ksp.symbol.Modifier
 import kt2ts.kspgenerator.utils.ClassWriter.nullablePropertyClassName
 import kt2ts.kspgenerator.utils.ClassWriter.propertyClassMap
 
 object ClassMapper {
 
     // TODO[tmpl] an example if there isn't in default generated code
-    data class ClassMapping(val name: String, val tsFile: String? = null)
+    data class ClassMapping(
+        val name: String,
+        val tsFile: String? = null,
+        // [doc] only meaningful on a mapClass() result: true when the emitted body is an alias to
+        // another *generated* type (a value class over a project class), so the class still needs
+        // the imports of its property types. False for the usual case, where the body is a
+        // standalone literal (`NominalString<'X'>`, `boolean`) referencing nothing.
+        val referencesPropertyTypes: Boolean = false,
+    )
+
+    private const val DEFAULT_NOMINAL_IMPORT = "utils/nominal-class"
 
     // [doc] Walk a property's type tree and return every mapping that applies — the outer type
     // plus any mapped type argument. mapProperty alone misses arguments deep inside generics
@@ -66,6 +77,20 @@ object ClassMapper {
             }
         }
         val d = rawDecl as? KSClassDeclaration ?: return null
+        // [doc] a value class declared outside the current compilation unit never gets a generated
+        // .ts of its own, and it is not in `mappings` (checked just above), so emitting its name
+        // would leave a dangling identifier in the output. Jackson erases it on the wire anyway,
+        // so fall back on the type it wraps.
+        if (isValueClass(d) && d.containingFile == null) {
+            valueClassUnderlying(d)?.let {
+                return propertyClassMap(
+                    unwrapValueClass(it),
+                    mappings,
+                    mapClassMapping,
+                    nestedClassSeparator,
+                )
+            }
+        }
         return when (qualifiedName) {
             Boolean::class.qualifiedName -> ClassMapping("boolean")
             Double::class.qualifiedName -> ClassMapping("number")
@@ -144,13 +169,16 @@ object ClassMapper {
         nominalStringImport: String?,
         nominalNumberMappings: Set<String>,
         nominalNumberImport: String?,
+        mappings: Map<String, String> = emptyMap(),
+        mapClassMapping: ClassMapping? = null,
+        nestedClassSeparator: String = "$",
     ): ClassMapping? {
         val ancestry = recursiveAncestry(d).mapNotNull { it.qualifiedName?.asString() }
         nominalStringMappings.forEach {
             if (it in ancestry) {
                 return ClassMapping(
                     "NominalString<'${d.simpleName.asString()}'>",
-                    nominalStringImport ?: "utils/nominal-class",
+                    nominalStringImport ?: DEFAULT_NOMINAL_IMPORT,
                 )
             }
         }
@@ -158,11 +186,120 @@ object ClassMapper {
             if (it in ancestry) {
                 return ClassMapping(
                     "NominalNumber<'${d.simpleName.asString()}'>",
-                    nominalNumberImport ?: "utils/nominal-class",
+                    nominalNumberImport ?: DEFAULT_NOMINAL_IMPORT,
                 )
             }
         }
-        return null
+        // [doc] configured marker ancestries win, so a project that already declares one keeps its
+        // exact previous output; a bare value class is inferred below without any configuration.
+        return mapValueClass(
+            d,
+            nominalStringImport,
+            nominalNumberImport,
+            mappings,
+            mapClassMapping,
+            nestedClassSeparator,
+        )
+    }
+
+    // [doc] `@JvmInline value class` (and the legacy `inline class`) are erased by Jackson: the
+    // JSON carries the wrapped value, never an object. Detect them by modifier rather than by the
+    // @JvmInline annotation, which a `value class` in a common source set does not carry.
+    fun isValueClass(d: KSClassDeclaration) =
+        Modifier.VALUE in d.modifiers || Modifier.INLINE in d.modifiers
+
+    // [doc] the wrapped type is the single primary-constructor parameter. Read it there and not
+    // from `declarations`, which also yields computed `val`s and would trip on a non-public
+    // backing property (`value class PlainStringPassword(protected val password: String)`).
+    fun valueClassUnderlying(d: KSClassDeclaration): KSTypeReference? =
+        if (!isValueClass(d)) null else d.primaryConstructor?.parameters?.singleOrNull()?.type
+
+    // [doc] value classes nest — UserAccountOperationToken wraps SecretString wraps String — and
+    // Jackson unwraps all the way down, so resolve to the first non-value type. `seen` guards a
+    // cycle that Kotlin would reject at compile time but that must not hang the processor.
+    fun unwrapValueClass(t: KSTypeReference, seen: Set<String> = emptySet()): KSTypeReference {
+        val d = t.resolve().declaration as? KSClassDeclaration ?: return t
+        val qualifiedName = d.qualifiedName?.asString()
+        if (qualifiedName != null && qualifiedName in seen) {
+            return t
+        }
+        val underlying = valueClassUnderlying(d) ?: return t
+        return unwrapValueClass(
+            underlying,
+            if (qualifiedName != null) seen + qualifiedName else seen,
+        )
+    }
+
+    internal enum class NominalKind {
+        STRING,
+        NUMBER,
+        BOOLEAN,
+    }
+
+    // [doc] Kotlin types a value class can wrap while staying a scalar on the wire. UUID sits on
+    // the string side: it is the id case, and Jackson writes it as a string. Anything absent here
+    // (a project class, a mapped LocalDate…) has no nominal helper to lean on and is aliased
+    // transparently instead — see mapValueClass.
+    internal fun nominalKind(underlyingQualifiedName: String?): NominalKind? =
+        when (underlyingQualifiedName) {
+            String::class.qualifiedName,
+            Char::class.qualifiedName,
+            CharSequence::class.qualifiedName,
+            "java.util.UUID" -> NominalKind.STRING
+            Int::class.qualifiedName,
+            Long::class.qualifiedName,
+            Short::class.qualifiedName,
+            Byte::class.qualifiedName,
+            Double::class.qualifiedName,
+            Float::class.qualifiedName,
+            "java.math.BigDecimal",
+            "java.math.BigInteger" -> NominalKind.NUMBER
+            Boolean::class.qualifiedName -> NominalKind.BOOLEAN
+            else -> null
+        }
+
+    // [doc] a value class keeps its own nominal identity rather than collapsing to the type it
+    // wraps: `UserId` must not be assignable from `UserSessionId` on the TS side, which is the
+    // whole reason the Kotlin code declares it. Over a non-scalar (a project class, a mapped
+    // LocalDate…) there is no nominal helper to lean on, so emit a transparent alias instead —
+    // that is what the JSON actually looks like once Jackson has unwrapped it.
+    fun mapValueClass(
+        d: KSClassDeclaration,
+        nominalStringImport: String?,
+        nominalNumberImport: String?,
+        mappings: Map<String, String>,
+        mapClassMapping: ClassMapping?,
+        nestedClassSeparator: String = "$",
+    ): ClassMapping? {
+        val underlying = valueClassUnderlying(d) ?: return null
+        val unwrapped = unwrapValueClass(underlying)
+        val qualifiedName = unwrapped.resolve().declaration.qualifiedName?.asString()
+        val name = d.simpleName.asString()
+        return when (nominalKind(qualifiedName)) {
+            NominalKind.STRING ->
+                ClassMapping(
+                    "NominalString<'$name'>",
+                    nominalStringImport ?: DEFAULT_NOMINAL_IMPORT,
+                )
+            NominalKind.NUMBER ->
+                ClassMapping(
+                    "NominalNumber<'$name'>",
+                    nominalNumberImport ?: DEFAULT_NOMINAL_IMPORT,
+                )
+            NominalKind.BOOLEAN -> ClassMapping("boolean")
+            null -> {
+                val alias =
+                    propertyClassMap(unwrapped, mappings, mapClassMapping, nestedClassSeparator)
+                // [doc] a mapped alias (LocalDate → domain/datetime.ts) carries its own import; an
+                // alias to a generated class has none, and relies on the usual property-dependency
+                // imports — which the caller must therefore not skip.
+                ClassMapping(
+                    alias.name,
+                    alias.tsFile,
+                    referencesPropertyTypes = alias.tsFile == null,
+                )
+            }
+        }
     }
 
     // [doc] resolves a class qualified name against the user-supplied mapping table. Exact-key
