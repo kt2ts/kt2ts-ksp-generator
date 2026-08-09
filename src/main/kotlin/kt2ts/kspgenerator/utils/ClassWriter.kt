@@ -191,6 +191,19 @@ object ClassWriter {
     internal fun enumValuesConstName(typeName: String) =
         typeName.replaceFirstChar { it.lowercase() } + "EnumValues"
 
+    // [doc] discriminator to read when *dispatching on* a sealed type: the @JsonTypeInfo declared
+    // on the type itself, else the one of its own sealed parent (a hierarchy nested in another),
+    // else the configured default. The mirror of what toTs writes on each subtype, which resolves
+    // from the parents only since a subtype is not where @JsonTypeInfo is declared.
+    internal fun discriminatorOfHierarchy(d: KSClassDeclaration, default: String): String =
+        jsonTypeInfoProperty(d)
+            ?: d.superTypes
+                .mapNotNull { it.resolve().declaration as? KSClassDeclaration }
+                .filter { it.getSealedSubclasses().count() != 0 }
+                .toList()
+                .firstNotNullOfOrNull { jsonTypeInfoProperty(it) }
+            ?: default
+
     // [doc] inspects @JsonTypeInfo (matched by short name to avoid a Jackson runtime dependency)
     // on a sealed parent and returns its `property = "…"` argument, or null if absent.
     private fun jsonTypeInfoProperty(d: KSClassDeclaration): String? {
@@ -225,7 +238,7 @@ object ClassWriter {
 
     // [doc] like className but without the generic <T, K…> suffix, used at property usage sites
     // where the actual type arguments are appended instead.
-    private fun rawName(d: KSDeclaration, nestedClassSeparator: String): String {
+    internal fun rawName(d: KSDeclaration, nestedClassSeparator: String): String {
         if (d is KSTypeParameter) {
             return d.simpleName.asString()
         }
