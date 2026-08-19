@@ -87,15 +87,18 @@ object ClassWriter {
                             )
                         }
                         d.declarations.filterIsInstance<KSPropertyDeclaration>().forEach {
+                            // [doc] not it.type: an inferred `= null` override says Nothing?, the
+                            // overridden declaration is what carries the type.
+                            val type = PropertyTypes.typeOf(it)
                             val nullableMark =
-                                when (it.type.resolve().nullability) {
+                                when (type.resolve().nullability) {
                                     Nullability.NULLABLE -> "?"
                                     Nullability.NOT_NULL,
                                     Nullability.PLATFORM -> ""
                                 }
                             val c =
                                 propertyClassMap(
-                                    it.type,
+                                    type,
                                     mappings,
                                     mapClassMapping,
                                     nestedClassSeparator,

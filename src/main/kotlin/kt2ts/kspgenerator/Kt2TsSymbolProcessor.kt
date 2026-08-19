@@ -29,6 +29,7 @@ import kt2ts.kspgenerator.utils.ImportWriter.generatedFileExtention
 import kt2ts.kspgenerator.utils.ImportWriter.kotlinToTsFile
 import kt2ts.kspgenerator.utils.ImportWriter.relativePath
 import kt2ts.kspgenerator.utils.Kt2TsConfiguration
+import kt2ts.kspgenerator.utils.PropertyTypes
 import kt2ts.kspgenerator.utils.ShellRunner
 import kt2ts.kspgenerator.utils.prettyPrint
 
@@ -107,6 +108,10 @@ class Kt2TsSymbolProcessor(
             appendLine("<h1>Class list (${parsingResult.size} items)</h1>")
             parsingResult.forEach { appendLine(it.type.declaration.simpleName.asString()) }
         }
+        // [doc] PropertyTypes resolves an inferred type through the override chain; what is left
+        // has no parent declaration to borrow from and would silently generate an undefined TS
+        // type, so name the property instead of letting the front-end build fail on it.
+        warnOnUnresolvedPropertyTypes(parsingResult, debugReport)
         val filesSelection = parsingResult.mapNotNull { it.type.declaration.containingFile }.toSet()
         debugReport?.apply {
             appendLine("<h1>Files list (${filesSelection.size} items)</h1>")
@@ -166,7 +171,7 @@ class Kt2TsSymbolProcessor(
                                             // can be nested inside a generic (e.g. inside
                                             // DiffWithInserts<X> or List<X>).
                                             ClassMapper.collectMappedTypes(
-                                                it.type,
+                                                PropertyTypes.typeOf(it),
                                                 configuration.mappings,
                                                 mapClassMapping,
                                                 configuration.nestedClassSeparator,
@@ -433,6 +438,24 @@ class Kt2TsSymbolProcessor(
             configuration.debugFile.parentFile.mkdirs()
             configuration.debugFile.writeText(debugReport.toString())
         }
+    }
+
+    private fun warnOnUnresolvedPropertyTypes(
+        parsingResult: List<ClassParser.Parsed>,
+        debugReport: StringBuilder?,
+    ) {
+        parsingResult
+            .mapNotNull { it.type.declaration as? KSClassDeclaration }
+            .flatMap { d -> d.declarations.filterIsInstance<KSPropertyDeclaration>() }
+            .filter { PropertyTypes.carriesNoType(PropertyTypes.typeOf(it)) }
+            .forEach {
+                val message =
+                    "kt2ts: type of ${it.qualifiedName?.asString()} is unusable (Nothing or" +
+                        " unresolved, inferred from its initializer) and no overridden declaration" +
+                        " provides one; declare the type explicitly"
+                logger.warn(message, it)
+                debugReport?.appendLine(message)
+            }
     }
 
     private fun verifyMappingTargets(

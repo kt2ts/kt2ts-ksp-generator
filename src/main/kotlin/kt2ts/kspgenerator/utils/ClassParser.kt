@@ -71,7 +71,7 @@ object ClassParser {
                 //                .mapNotNull { (it as?
                 // KSPropertyDeclaration)?.type?.resolve()?.declaration }
                 .filterIsInstance<KSPropertyDeclaration>()
-                .flatMap { mapDependencies(it.type, mappings, mapClassMapping) }
+                .flatMap { mapDependencies(PropertyTypes.typeOf(it), mappings, mapClassMapping) }
                 //                .map { it.resolve() }
                 //                .filterIsInstance<KSClassDeclaration>()
                 //                .mapNotNull { mapDependency(it) }
